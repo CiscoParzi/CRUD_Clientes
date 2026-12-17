@@ -124,7 +124,8 @@ class Controlador:
         return errores
 
     
-    #CCrUD: Crear, Editar, Eliminar
+    #CrUD: Crear, Editar, Eliminar
+    
     def nuevo_cliente(self):
         self.vista.abrir_formulario(
             None, lambda datos: self.guardar(datos, None))
