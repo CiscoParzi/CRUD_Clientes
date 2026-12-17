@@ -13,9 +13,7 @@ db = Database()
 # FUNCIONES DE LA INTERFAZ
 
 def limpiar_campos():
-    entrada_nombre.delete(0, tk.END)
-    entrada_telefono.delete(0, tk.END)
-    entrada_correo.delete(0, tk.END)
+    
 
     tabla.selection_remove(tabla.selection())
 
