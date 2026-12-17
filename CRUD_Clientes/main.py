@@ -1,371 +1,169 @@
-
-import tkinter as tk
-from tkinter import ttk, messagebox
-
+import re
 from database import Database
+from vista import COLUMNAS, Vista
+
+CORREO_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]{2,}")
+TELEFONO_RE = re.compile(r"\+?[\d\s\-()]+")
 
 
-# CONEXION A LA BASE DE DATOS
+class Controlador:
 
-db = Database()
+    def __init__(self):
+        self.db = Database()
+        self.clientes = []            # lista de tuplas (id, nombre, telefono, correo)
+        self.clientes_por_id = {}     # iid (str) -> tupla
+        self.cliente_actual = None    # iid del cliente en edición (None = nuevo)
+        self.orden = ("nombre", False)  # (columna, descendente)
 
+        self.vista = Vista(self)
+        self.vista.mostrar_orden(*self.orden)
 
-# FUNCIONES DE LA INTERFAZ
+        self.cargar_clientes()
+        self.vista.enfocar_nombre()
 
-def limpiar_campos():
+    def iniciar(self):
+        self.vista.mainloop()
+
+    def cerrar(self):
+        self.db.cerrar_conexion()
+        self.vista.destroy()
+
+   
+    # Datos y tabla
     
-    entrada_nombre.delete(0, tk.END)
-    entrada_telefono.delete(0, tk.END)
-    entrada_correo.delete(0, tk.END)
 
-    tabla.selection_remove(tabla.selection())
+    def cargar_clientes(self):
+        self.clientes = [
+            tuple("" if valor is None else valor for valor in fila)
+            for fila in self.db.listar_clientes()
+        ]
+        self.clientes_por_id = {str(c[0]): c for c in self.clientes}
+        self.refrescar_tabla()
 
+    def refrescar_tabla(self):
+        consulta = self.vista.texto_busqueda()
+        minusculas = consulta.lower()
 
-def listar_clientes():
+        filas = [
+            c for c in self.clientes
+            if not minusculas
+            or minusculas in " ".join(str(v) for v in c[1:]).lower()
+        ]
 
-    for fila in tabla.get_children():
-        tabla.delete(fila)
-
-    clientes = db.listar_clientes()
-
-    for cliente in clientes:
-        tabla.insert("", tk.END, values=cliente)
-
-
-# CREATE
-def agregar_cliente():
-
-    nombre = entrada_nombre.get().strip()
-    telefono = entrada_telefono.get().strip()
-    correo = entrada_correo.get().strip()
-
-    if not nombre:
-        messagebox.showwarning(
-            "Advertencia",
-            "El nombre es obligatorio."
-        )
-        return
-
-    db.agregar_cliente(nombre, telefono, correo)
-
-    listar_clientes()
-    limpiar_campos()
-
-    messagebox.showinfo(
-        "Éxito",
-        "Cliente agregado correctamente."
-    )
-
-
-# SELECCIONAR CLIENTE
-def seleccionar_cliente(event):
-
-    seleccionado = tabla.selection()
-
-    if seleccionado:
-
-        datos = tabla.item(
-            seleccionado[0],
-            "values"
+        columna, descendente = self.orden
+        pos = list(COLUMNAS).index(columna)
+        filas.sort(
+            key=lambda c: c[0] if pos == 0 else str(c[pos]).lower(),
+            reverse=descendente,
         )
 
-        limpiar_entradas()
+        self.vista.mostrar_clientes(
+            filas, len(self.clientes), consulta, self.cliente_actual)
+
+    def ordenar_por(self, columna):
+        actual, descendente = self.orden
+        self.orden = (columna, not descendente if columna == actual else False)
+        self.vista.mostrar_orden(*self.orden)
+        self.refrescar_tabla()
+
+    def al_buscar(self):
+        self.refrescar_tabla()
+
+    def al_seleccionar(self, iid):
+        if iid is None or iid == self.cliente_actual:
+            return
+
+        cliente = self.clientes_por_id.get(iid)
+        if cliente is None:
+            return
+
+        self.cliente_actual = iid
+        self.vista.cargar_formulario(cliente[1], cliente[2], cliente[3])
+        self.vista.modo_edicion(True)
+
+
+    # Acciones (CRUD)
+   
+    def limpiar_formulario(self):
+        self.vista.vaciar_formulario()
+        self.cliente_actual = None
+        self.vista.deseleccionar()
+        self.vista.modo_edicion(False)
+        self.vista.enfocar_nombre()
+
+    def _validar(self, nombre, telefono, correo):
+        """Devuelve un dict {campo: mensaje} con los errores encontrados."""
+        errores = {}
+
+        if not nombre:
+            errores["nombre"] = "El nombre es obligatorio."
+        elif len(nombre) < 2:
+            errores["nombre"] = "Usa al menos 2 caracteres."
+
+        if telefono:
+            digitos = len(re.sub(r"\D", "", telefono))
+            if not TELEFONO_RE.fullmatch(telefono) or not 7 <= digitos <= 15:
+                errores["telefono"] = "Ingresa entre 7 y 15 dígitos."
+
+        if correo and not CORREO_RE.fullmatch(correo):
+            errores["correo"] = "Formato no válido (nombre@correo.com)."
+
+        return errores
+
+    # CREATE / UPDATE
+    def guardar(self):
+        nombre, telefono, correo = self.vista.datos_formulario()
+
+        errores = self._validar(nombre, telefono, correo)
+        if errores:
+            self.vista.mostrar_errores(errores)
+            return
+
+        try:
+            if self.cliente_actual is None:
+                self.db.agregar_cliente(nombre, telefono, correo)
+                mensaje = f"✓ Cliente «{nombre}» agregado."
+            else:
+                cliente_id = self.clientes_por_id[self.cliente_actual][0]
+                self.db.editar_cliente(cliente_id, nombre, telefono, correo)
+                mensaje = f"✓ Cliente «{nombre}» actualizado."
+        except Exception as error:
+            self.vista.mostrar_error(
+                "No se pudo guardar",
+                f"Ocurrió un error al guardar en la base de datos:\n\n{error}",
+            )
+            return
+
+        # Si hay un filtro activo, se quita para que el cliente nuevo sea visible
+        self.vista.limpiar_busqueda()
+        self.limpiar_formulario()
+        self.cargar_clientes()
+        self.vista.avisar(mensaje)
+
+    # DELETE
+    def eliminar_cliente(self):
+        iid = self.vista.seleccion()
+        if iid is None:
+            return
+
+        cliente = self.clientes_por_id[iid]
+
+        if not self.vista.confirmar_eliminar(cliente[1]):
+            return
+
+        try:
+            self.db.eliminar_cliente(cliente[0])
+        except Exception as error:
+            self.vista.mostrar_error(
+                "No se pudo eliminar",
+                f"Ocurrió un error al eliminar el cliente:\n\n{error}",
+            )
+            return
 
-        entrada_nombre.insert(0, datos[1])
-        entrada_telefono.insert(0, datos[2])
-        entrada_correo.insert(0, datos[3])
+        self.limpiar_formulario()
+        self.cargar_clientes()
+        self.vista.avisar(f"✓ Cliente «{cliente[1]}» eliminado.")
 
 
-def limpiar_entradas():
-
-    entrada_nombre.delete(0, tk.END)
-    entrada_telefono.delete(0, tk.END)
-    entrada_correo.delete(0, tk.END)
-
-
-# UPDATE
-def editar_cliente():
-
-    seleccionado = tabla.selection()
-
-    if not seleccionado:
-        messagebox.showwarning(
-            "Advertencia",
-            "Selecciona un cliente."
-        )
-        return
-
-    datos = tabla.item(
-        seleccionado[0],
-        "values"
-    )
-
-    cliente_id = datos[0]
-
-    nombre = entrada_nombre.get().strip()
-    telefono = entrada_telefono.get().strip()
-    correo = entrada_correo.get().strip()
-
-    if not nombre:
-        messagebox.showwarning(
-            "Advertencia",
-            "El nombre es obligatorio."
-        )
-        return
-
-    db.editar_cliente(
-        cliente_id,
-        nombre,
-        telefono,
-        correo
-    )
-
-    listar_clientes()
-    limpiar_campos()
-
-    messagebox.showinfo(
-        "Éxito",
-        "Cliente actualizado correctamente."
-    )
-
-
-# DELETE
-def eliminar_cliente():
-
-    seleccionado = tabla.selection()
-
-    if not seleccionado:
-        messagebox.showwarning(
-            "Advertencia",
-            "Selecciona un cliente."
-        )
-        return
-
-    datos = tabla.item(
-        seleccionado[0],
-        "values"
-    )
-
-    cliente_id = datos[0]
-
-    confirmar = messagebox.askyesno(
-        "Confirmar",
-        "¿Deseas eliminar este cliente?"
-    )
-
-    if confirmar:
-
-        db.eliminar_cliente(cliente_id)
-
-        listar_clientes()
-        limpiar_campos()
-
-        messagebox.showinfo(
-            "Éxito",
-            "Cliente eliminado correctamente."
-        )
-
-
-# VENTANA PRINCIPAL
-
-ventana = tk.Tk()
-
-ventana.title("Sistema de Gestión de Clientes")
-ventana.geometry("850x550")
-ventana.resizable(False, False)
-ventana.configure(bg="#f0f2f5")
-
-
-# TITULO
-
-titulo = tk.Label(
-    ventana,
-    text="GESTIÓN DE CLIENTES",
-    font=("Arial", 20, "bold"),
-    bg="#f0f2f5",
-    fg="#1f2937"
-)
-
-titulo.pack(pady=15)
-
-
-# FORMULARIO
-
-formulario = tk.LabelFrame(
-    ventana,
-    text="Datos del cliente",
-    font=("Arial", 11, "bold"),
-    padx=15,
-    pady=15
-)
-
-formulario.pack(fill="x", padx=20, pady=10)
-
-
-# Nombre
-tk.Label(
-    formulario,
-    text="Nombre:"
-).grid(row=0, column=0, padx=10, pady=8)
-
-entrada_nombre = tk.Entry(
-    formulario,
-    width=30
-)
-
-entrada_nombre.grid(row=0, column=1, padx=10, pady=8)
-
-
-# Telefono
-tk.Label(
-    formulario,
-    text="Teléfono:"
-).grid(row=0, column=2, padx=10, pady=8)
-
-entrada_telefono = tk.Entry(
-    formulario,
-    width=25
-)
-
-entrada_telefono.grid(row=0, column=3, padx=10, pady=8)
-
-
-# Correo
-tk.Label(
-    formulario,
-    text="Correo:"
-).grid(row=1, column=0, padx=10, pady=8)
-
-entrada_correo = tk.Entry(
-    formulario,
-    width=30
-)
-
-entrada_correo.grid(row=1, column=1, padx=10, pady=8)
-
-
-
-# BOTONES
-
-botones = tk.Frame(ventana)
-
-botones.pack(pady=10)
-
-
-tk.Button(
-    botones,
-    text="Agregar",
-    width=15,
-    bg="#16a34a",
-    fg="white",
-    command=agregar_cliente
-).grid(row=0, column=0, padx=5)
-
-
-tk.Button(
-    botones,
-    text="Editar",
-    width=15,
-    bg="#2563eb",
-    fg="white",
-    command=editar_cliente
-).grid(row=0, column=1, padx=5)
-
-
-tk.Button(
-    botones,
-    text="Eliminar",
-    width=15,
-    bg="#dc2626",
-    fg="white",
-    command=eliminar_cliente
-).grid(row=0, column=2, padx=5)
-
-
-tk.Button(
-    botones,
-    text="Limpiar",
-    width=15,
-    bg="#64748b",
-    fg="white",
-    command=limpiar_campos
-).grid(row=0, column=3, padx=5)
-
-
-# TABLA DE CLIENTES
-
-marco_tabla = tk.LabelFrame(
-    ventana,
-    text="Listado de clientes",
-    font=("Arial", 11, "bold"),
-    padx=10,
-    pady=10
-)
-
-marco_tabla.pack(
-    fill="both",
-    expand=True,
-    padx=20,
-    pady=10
-)
-
-
-columnas = (
-    "ID",
-    "Nombre",
-    "Teléfono",
-    "Correo"
-)
-
-
-tabla = ttk.Treeview(
-    marco_tabla,
-    columns=columnas,
-    show="headings",
-    height=10
-)
-
-
-tabla.heading("ID", text="ID")
-tabla.heading("Nombre", text="Nombre")
-tabla.heading("Teléfono", text="Teléfono")
-tabla.heading("Correo", text="Correo electrónico")
-
-
-tabla.column("ID", width=50, anchor="center")
-tabla.column("Nombre", width=200)
-tabla.column("Teléfono", width=150)
-tabla.column("Correo", width=300)
-
-
-tabla.pack(fill="both", expand=True)
-
-
-# Evento para seleccionar un registro
-tabla.bind(
-    "<<TreeviewSelect>>",
-    seleccionar_cliente
-)
-
-
-
-# INICIAR APLICACION
-
-
-listar_clientes()
-
-
-# Cerrar conexión al salir
-def cerrar_aplicacion():
-
-    db.cerrar_conexion()
-    ventana.destroy()
-
-
-ventana.protocol(
-    "WM_DELETE_WINDOW",
-    cerrar_aplicacion
-)
-
-
-ventana.mainloop()
+if __name__ == "__main__":
+    Controlador().iniciar()
