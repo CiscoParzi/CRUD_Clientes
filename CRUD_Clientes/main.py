@@ -28,9 +28,9 @@ class Controlador:
         self.db.cerrar_conexion()
         self.vista.destroy()
 
-    # ------------------------------------------------------------------
+   
     # Datos y tabla
-    # ------------------------------------------------------------------
+    
 
     def cargar_clientes(self):
         self.clientes = [
@@ -81,10 +81,9 @@ class Controlador:
         self.vista.cargar_formulario(cliente[1], cliente[2], cliente[3])
         self.vista.modo_edicion(True)
 
-    # ------------------------------------------------------------------
-    # Acciones (CRUD)
-    # ------------------------------------------------------------------
 
+    # Acciones (CRUD)
+   
     def limpiar_formulario(self):
         self.vista.vaciar_formulario()
         self.cliente_actual = None
