@@ -71,10 +71,9 @@ class Controlador:
     def al_buscar(self):
         self.refrescar_tabla()
 
-    # ------------------------------------------------------------------
+  
     # Validación
-    # ------------------------------------------------------------------
-
+   
     @staticmethod
     def _normalizar(datos):
         datos = dict(datos)
@@ -124,10 +123,8 @@ class Controlador:
 
         return errores
 
-    # ------------------------------------------------------------------
-    # Acciones (CRUD)
-    # ------------------------------------------------------------------
-
+    
+    #CCrUD: Crear, Editar, Eliminar
     def nuevo_cliente(self):
         self.vista.abrir_formulario(
             None, lambda datos: self.guardar(datos, None))
