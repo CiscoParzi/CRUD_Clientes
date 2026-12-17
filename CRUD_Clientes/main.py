@@ -5,16 +5,12 @@ from tkinter import ttk, messagebox
 from database import Database
 
 
-# =====================================
 # CONEXION A LA BASE DE DATOS
-# =====================================
 
 db = Database()
 
 
-# =====================================
 # FUNCIONES DE LA INTERFAZ
-# =====================================
 
 def limpiar_campos():
     entrada_nombre.delete(0, tk.END)
@@ -169,9 +165,7 @@ def eliminar_cliente():
         )
 
 
-# =====================================
 # VENTANA PRINCIPAL
-# =====================================
 
 ventana = tk.Tk()
 
@@ -181,9 +175,7 @@ ventana.resizable(False, False)
 ventana.configure(bg="#f0f2f5")
 
 
-# =====================================
 # TITULO
-# =====================================
 
 titulo = tk.Label(
     ventana,
@@ -196,9 +188,7 @@ titulo = tk.Label(
 titulo.pack(pady=15)
 
 
-# =====================================
 # FORMULARIO
-# =====================================
 
 formulario = tk.LabelFrame(
     ventana,
@@ -253,9 +243,8 @@ entrada_correo = tk.Entry(
 entrada_correo.grid(row=1, column=1, padx=10, pady=8)
 
 
-# =====================================
+
 # BOTONES
-# =====================================
 
 botones = tk.Frame(ventana)
 
@@ -302,9 +291,7 @@ tk.Button(
 ).grid(row=0, column=3, padx=5)
 
 
-# =====================================
 # TABLA DE CLIENTES
-# =====================================
 
 marco_tabla = tk.LabelFrame(
     ventana,
@@ -360,9 +347,9 @@ tabla.bind(
 )
 
 
-# =====================================
+
 # INICIAR APLICACION
-# =====================================
+
 
 listar_clientes()
 
