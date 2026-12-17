@@ -1,25 +1,27 @@
 import re
+from datetime import date, datetime
+
 from database import Database
-from vista import COLUMNAS, Vista
+from vista import Vista
 
 CORREO_RE = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]{2,}")
 TELEFONO_RE = re.compile(r"\+?[\d\s\-()]+")
+
+# Campos en los que busca el cuadro de búsqueda
+CAMPOS_BUSQUEDA = ("nombre", "telefono", "correo", "empresa", "cargo")
 
 
 class Controlador:
 
     def __init__(self):
         self.db = Database()
-        self.clientes = []            # lista de tuplas (id, nombre, telefono, correo)
-        self.clientes_por_id = {}     # iid (str) -> tupla
-        self.cliente_actual = None    # iid del cliente en edición (None = nuevo)
+        self.clientes = []            # lista de diccionarios
+        self.clientes_por_id = {}     # iid (str) -> diccionario
         self.orden = ("nombre", False)  # (columna, descendente)
 
         self.vista = Vista(self)
         self.vista.mostrar_orden(*self.orden)
-
         self.cargar_clientes()
-        self.vista.enfocar_nombre()
 
     def iniciar(self):
         self.vista.mainloop()
@@ -28,37 +30,38 @@ class Controlador:
         self.db.cerrar_conexion()
         self.vista.destroy()
 
-   
+    # ------------------------------------------------------------------
     # Datos y tabla
-    
+    # ------------------------------------------------------------------
 
-    def cargar_clientes(self):
+    def cargar_clientes(self, seleccionado=None):
         self.clientes = [
-            tuple("" if valor is None else valor for valor in fila)
+            {clave: ("" if valor is None else valor) for clave, valor in fila.items()}
             for fila in self.db.listar_clientes()
         ]
-        self.clientes_por_id = {str(c[0]): c for c in self.clientes}
-        self.refrescar_tabla()
+        self.clientes_por_id = {str(c["id"]): c for c in self.clientes}
+        self.refrescar_tabla(seleccionado)
 
-    def refrescar_tabla(self):
+    def refrescar_tabla(self, seleccionado=None):
+        if seleccionado is None:
+            seleccionado = self.vista.seleccion()
+
         consulta = self.vista.texto_busqueda()
         minusculas = consulta.lower()
 
         filas = [
             c for c in self.clientes
             if not minusculas
-            or minusculas in " ".join(str(v) for v in c[1:]).lower()
+            or any(minusculas in str(c[campo]).lower() for campo in CAMPOS_BUSQUEDA)
         ]
 
         columna, descendente = self.orden
-        pos = list(COLUMNAS).index(columna)
         filas.sort(
-            key=lambda c: c[0] if pos == 0 else str(c[pos]).lower(),
+            key=lambda c: c[columna] if columna == "id" else str(c[columna]).lower(),
             reverse=descendente,
         )
 
-        self.vista.mostrar_clientes(
-            filas, len(self.clientes), consulta, self.cliente_actual)
+        self.vista.mostrar_clientes(filas, len(self.clientes), consulta, seleccionado)
 
     def ordenar_por(self, columna):
         actual, descendente = self.orden
@@ -69,76 +72,107 @@ class Controlador:
     def al_buscar(self):
         self.refrescar_tabla()
 
-    def al_seleccionar(self, iid):
-        if iid is None or iid == self.cliente_actual:
-            return
+    # ------------------------------------------------------------------
+    # Validación
+    # ------------------------------------------------------------------
 
-        cliente = self.clientes_por_id.get(iid)
-        if cliente is None:
-            return
+    @staticmethod
+    def _normalizar(datos):
+        datos = dict(datos)
 
-        self.cliente_actual = iid
-        self.vista.cargar_formulario(cliente[1], cliente[2], cliente[3])
-        self.vista.modo_edicion(True)
+        # DUI: acepta 9 dígitos con o sin guion y lo guarda como 00000000-0
+        digitos = re.sub(r"\D", "", datos["dui"])
+        if len(digitos) == 9:
+            datos["dui"] = f"{digitos[:8]}-{digitos[8]}"
 
+        return datos
 
-    # Acciones (CRUD)
-   
-    def limpiar_formulario(self):
-        self.vista.vaciar_formulario()
-        self.cliente_actual = None
-        self.vista.deseleccionar()
-        self.vista.modo_edicion(False)
-        self.vista.enfocar_nombre()
-
-    def _validar(self, nombre, telefono, correo):
+    @staticmethod
+    def _validar(datos):
         """Devuelve un dict {campo: mensaje} con los errores encontrados."""
         errores = {}
 
+        nombre = datos["nombre"]
         if not nombre:
             errores["nombre"] = "El nombre es obligatorio."
         elif len(nombre) < 2:
             errores["nombre"] = "Usa al menos 2 caracteres."
 
+        telefono = datos["telefono"]
         if telefono:
             digitos = len(re.sub(r"\D", "", telefono))
             if not TELEFONO_RE.fullmatch(telefono) or not 7 <= digitos <= 15:
                 errores["telefono"] = "Ingresa entre 7 y 15 dígitos."
 
-        if correo and not CORREO_RE.fullmatch(correo):
+        if datos["correo"] and not CORREO_RE.fullmatch(datos["correo"]):
             errores["correo"] = "Formato no válido (nombre@correo.com)."
+
+        if datos["dui"] and not re.fullmatch(r"\d{8}-\d", datos["dui"]):
+            errores["dui"] = "Debe tener 9 dígitos (00000000-0)."
+
+        fecha = datos["fecha_nacimiento"]
+        if fecha:
+            try:
+                nacimiento = datetime.strptime(fecha, "%Y-%m-%d").date()
+            except ValueError:
+                errores["fecha_nacimiento"] = "Elige día, mes y año válidos."
+            else:
+                if nacimiento > date.today():
+                    errores["fecha_nacimiento"] = "No puede ser una fecha futura."
+
+        if len(datos["notas"]) > 500:
+            errores["notas"] = "Máximo 500 caracteres."
 
         return errores
 
-    # CREATE / UPDATE
-    def guardar(self):
-        nombre, telefono, correo = self.vista.datos_formulario()
+    # ------------------------------------------------------------------
+    # Acciones (CRUD)
+    # ------------------------------------------------------------------
 
-        errores = self._validar(nombre, telefono, correo)
-        if errores:
-            self.vista.mostrar_errores(errores)
+    def nuevo_cliente(self):
+        self.vista.abrir_formulario(
+            None, lambda datos: self.guardar(datos, None))
+
+    def editar_cliente(self):
+        iid = self.vista.seleccion()
+        if iid is None:
             return
 
+        cliente = self.clientes_por_id[iid]
+        self.vista.abrir_formulario(
+            cliente, lambda datos: self.guardar(datos, cliente["id"]))
+
+    # CREATE / UPDATE
+    def guardar(self, datos, cliente_id):
+        """Valida y guarda. Devuelve None si salió bien, o un dict de errores."""
+        datos = self._normalizar(datos)
+
+        errores = self._validar(datos)
+        if errores:
+            return errores
+
+        nuevo = cliente_id is None
         try:
-            if self.cliente_actual is None:
-                self.db.agregar_cliente(nombre, telefono, correo)
-                mensaje = f"✓ Cliente «{nombre}» agregado."
+            if nuevo:
+                cliente_id = self.db.agregar_cliente(datos)
+                mensaje = f"✓ Cliente «{datos['nombre']}» agregado."
             else:
-                cliente_id = self.clientes_por_id[self.cliente_actual][0]
-                self.db.editar_cliente(cliente_id, nombre, telefono, correo)
-                mensaje = f"✓ Cliente «{nombre}» actualizado."
+                self.db.editar_cliente(cliente_id, datos)
+                mensaje = f"✓ Cliente «{datos['nombre']}» actualizado."
         except Exception as error:
             self.vista.mostrar_error(
                 "No se pudo guardar",
                 f"Ocurrió un error al guardar en la base de datos:\n\n{error}",
             )
-            return
+            return {}  # el formulario se mantiene abierto
 
-        # Si hay un filtro activo, se quita para que el cliente nuevo sea visible
-        self.vista.limpiar_busqueda()
-        self.limpiar_formulario()
-        self.cargar_clientes()
+        if nuevo:
+            # Si hay un filtro activo, se quita para que el cliente nuevo sea visible
+            self.vista.limpiar_busqueda()
+
+        self.cargar_clientes(seleccionado=str(cliente_id))
         self.vista.avisar(mensaje)
+        return None
 
     # DELETE
     def eliminar_cliente(self):
@@ -148,11 +182,11 @@ class Controlador:
 
         cliente = self.clientes_por_id[iid]
 
-        if not self.vista.confirmar_eliminar(cliente[1]):
+        if not self.vista.confirmar_eliminar(cliente["nombre"]):
             return
 
         try:
-            self.db.eliminar_cliente(cliente[0])
+            self.db.eliminar_cliente(cliente["id"])
         except Exception as error:
             self.vista.mostrar_error(
                 "No se pudo eliminar",
@@ -160,9 +194,8 @@ class Controlador:
             )
             return
 
-        self.limpiar_formulario()
         self.cargar_clientes()
-        self.vista.avisar(f"✓ Cliente «{cliente[1]}» eliminado.")
+        self.vista.avisar(f"✓ Cliente «{cliente['nombre']}» eliminado.")
 
 
 if __name__ == "__main__":

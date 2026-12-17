@@ -94,3 +94,29 @@ def aplicar_tema(ventana):
     )
     estilo.map("Fina.Vertical.TScrollbar",
                background=[("active", COLOR["texto_tenue"])])
+
+    # Listas desplegables (estado, tipo, departamento, fecha)
+    for nombre, borde, borde_foco in (
+        ("TCombobox", COLOR["borde_fuerte"], COLOR["primario"]),
+        ("Error.TCombobox", COLOR["peligro"], COLOR["peligro"]),
+    ):
+        estilo.configure(
+            nombre,
+            fieldbackground=COLOR["superficie"], background=COLOR["superficie_alt"],
+            foreground=COLOR["texto"], arrowcolor=COLOR["texto_suave"],
+            bordercolor=borde, lightcolor=borde, darkcolor=borde,
+            padding=(8, 7), arrowsize=16,
+        )
+        estilo.map(
+            nombre,
+            fieldbackground=[("readonly", COLOR["superficie"])],
+            selectbackground=[("readonly", COLOR["superficie"])],
+            selectforeground=[("readonly", COLOR["texto"])],
+            bordercolor=[("focus", borde_foco)],
+            lightcolor=[("focus", borde_foco)],
+            darkcolor=[("focus", borde_foco)],
+        )
+
+    ventana.option_add("*TCombobox*Listbox.font", (FUENTE, 10))
+    ventana.option_add("*TCombobox*Listbox.selectBackground", COLOR["seleccion"])
+    ventana.option_add("*TCombobox*Listbox.selectForeground", COLOR["tinta"])
