@@ -29,10 +29,9 @@ class Controlador:
     def cerrar(self):
         self.db.cerrar_conexion()
         self.vista.destroy()
-
-    # ------------------------------------------------------------------
+    
     # Datos y tabla
-    # ------------------------------------------------------------------
+
 
     def cargar_clientes(self, seleccionado=None):
         self.clientes = [
